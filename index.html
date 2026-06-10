@@ -78,6 +78,15 @@
     .num{font-size:.78rem;font-weight:800;color:var(--green);letter-spacing:.1em}
     .info h3{margin:7px 0 8px;font-size:1.12rem}
     code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#07111f;border:1px solid #243b59;border-radius:6px;padding:2px 6px;color:#c7ecff;font-size:.88em}
+    pre{position:relative;overflow:auto;margin:1.25rem 0;padding:3.1rem 1rem 1rem;background:#06101c;border:1px solid #243b59;border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.03)}
+    pre code{display:block;padding:0;background:transparent;border:0;border-radius:0;color:#d9edff;font-size:.9rem;line-height:1.65;white-space:pre}
+    .copy-code-button{position:absolute;top:.65rem;right:.65rem;z-index:1;min-width:68px;padding:.38rem .7rem;border:1px solid #3b5878;border-radius:8px;background:rgba(14,27,45,.92);color:#dcecff;font:600 .78rem/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;cursor:pointer;opacity:.55;transition:opacity .16s ease,border-color .16s ease,background-color .16s ease,color .16s ease}
+    pre:hover .copy-code-button,.copy-code-button:focus-visible{opacity:1}
+    .copy-code-button:hover{border-color:var(--cyan);background:#132942}
+    .copy-code-button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+    .copy-code-button.is-copied{border-color:var(--green);background:rgba(25,75,62,.94);color:#d8fff0}
+    @media(hover:none){.copy-code-button{opacity:.88}}
+    @media(prefers-reduced-motion:reduce){.copy-code-button{transition:none}}
     .note{border-left:4px solid var(--yellow);background:rgba(255,209,102,.08);padding:18px 20px;border-radius:0 14px 14px 0;color:#f7e8b6}
     .good{border-left-color:var(--green);background:rgba(118,228,184,.08);color:#d4f8e9}
     .rviz{display:grid;grid-template-columns:235px 1fr;min-height:520px;overflow:hidden;border:1px solid #3d536d;border-radius:16px;background:#20252d;box-shadow:var(--shadow)}
@@ -255,6 +264,60 @@
     el.className='cell '+(d<.8?'c4':d<1.5?'c3':d<2.4?'c2':d<3.4?'c1':'c0');
     map.appendChild(el);
   }
+
+  async function copyTextToClipboard(text){
+    if(navigator.clipboard && window.isSecureContext){
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+
+    const textarea=document.createElement('textarea');
+    textarea.value=text;
+    textarea.setAttribute('readonly','');
+    textarea.style.position='fixed';
+    textarea.style.opacity='0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const copied=document.execCommand('copy');
+    textarea.remove();
+    if(!copied)throw new Error('Clipboard copy command failed');
+  }
+
+  document.querySelectorAll('pre > code').forEach((code,index)=>{
+    const pre=code.parentElement;
+    if(pre.querySelector(':scope > .copy-code-button'))return;
+
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='copy-code-button';
+    button.textContent='Copy';
+    button.setAttribute('aria-label',`コードブロック ${index+1} をコピー`);
+    button.setAttribute('aria-live','polite');
+
+    let resetTimer;
+    button.addEventListener('click',async()=>{
+      window.clearTimeout(resetTimer);
+      try{
+        await copyTextToClipboard(code.textContent);
+        button.textContent='Copied!';
+        button.classList.add('is-copied');
+        button.setAttribute('aria-label','コピーしました');
+      }catch(error){
+        console.error('コードのコピーに失敗しました',error);
+        button.textContent='Copy failed';
+        button.classList.remove('is-copied');
+        button.setAttribute('aria-label','コピーに失敗しました');
+      }
+
+      resetTimer=window.setTimeout(()=>{
+        button.textContent='Copy';
+        button.classList.remove('is-copied');
+        button.setAttribute('aria-label',`コードブロック ${index+1} をコピー`);
+      },2000);
+    });
+
+    pre.appendChild(button);
+  });
 </script>
 </body>
 </html>

@@ -1,1 +1,260 @@
-<!doctype html><html lang='ja'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Nvblox 技術ガイド</title><style>body{font-family:sans-serif;background:#07111f;color:#eaf2ff;margin:0;line-height:1.7}.wrap{max-width:1100px;margin:auto;padding:24px}h1,h2{color:white}.card{background:#102038;border:1px solid #29405f;border-radius:16px;padding:20px;margin:16px 0}.hero{font-size:1.1rem;color:#cfe0f5}.flow{display:grid;grid-template-columns:1fr 80px 1fr 80px 1fr;gap:10px}.box{background:#13233a;border-radius:14px;padding:18px}.arrow{display:flex;align-items:center;justify-content:center;font-size:2rem;color:#76e4b8}.small{color:#a9bbd3;font-size:.95rem}@media(max-width:800px){.flow{grid-template-columns:1fr}.arrow{transform:rotate(90deg)}}</style></head><body><div class='wrap'><h1>Nvblox 技術ガイド</h1><p class='hero'>お掃除ロボットが部屋の形を立体的に覚えて、ぶつからずに動くための『脳の地図づくり』に近い技術です。</p><div class='card'><strong>3秒で分かるNvblox</strong><br>Nvbloxは、距離センサーの情報から3D地図を作り、ロボットが安全に移動するための地図（コストマップ）まで生成します。</div><h2>01 / Overview</h2><div class='flow'><div class='box'><h3>見る情報</h3><ul><li>Depth画像（カメラからの距離データ）</li><li>3D LiDAR（レーザー距離センサー）</li><li>TF / Pose（ロボットの位置や向き）</li></ul></div><div class='arrow'>→</div><div class='box'><h3>中でやっていること</h3><ul><li>GPUでデータ統合</li><li>3D形状を復元</li><li>障害物までの距離計算</li></ul></div><div class='arrow'>→</div><div class='box'><h3>できあがるもの</h3><ul><li>3Dメッシュ（周囲の形）</li><li>コストマップ（危険度地図）</li><li>Nav2経路計画用データ</li></ul></div></div><h2>何を入力するか</h2><div class='card'>Depth画像（距離データ）、CameraInfo（カメラ設定）、TF/Pose（位置・向き）を入力します。</div><h2>何が出力されるか</h2><div class='card'>3Dメッシュ、ESDF距離場、Nav2用コストマップ、保存可能な地図データを出力します。</div><h2>初心者向け用語集</h2><div class='card'><ul><li>Depth画像：各ピクセルまでの距離を持つ画像</li><li>Pose：ロボットの位置と向き</li><li>3Dメッシュ：3D形状の表示データ</li><li>コストマップ：通りやすさ・危険度を示す地図</li><li>RViz：ロボット用の可視化ツール</li></ul></div><p class='small'>本ページは初学者向け概要版です。</p></div></body></html>
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Nvbloxの入力・処理・出力とRViz上での見え方を、初学者にも分かりやすく図解した技術資料" />
+  <title>Nvblox 技術ガイド｜入力・出力・GUI</title>
+  <style>
+    :root{
+      --bg:#07111f; --panel:#0e1b2d; --panel2:#13233a; --line:#29405f;
+      --text:#eaf2ff; --muted:#a9bbd3; --green:#76e4b8; --cyan:#6cdcff;
+      --yellow:#ffd166; --red:#ff7b85; --blue:#80aaff; --shadow:0 18px 45px rgba(0,0,0,.28);
+      --radius:18px;
+    }
+    *{box-sizing:border-box}
+    html{scroll-behavior:smooth}
+    body{margin:0;background:
+      radial-gradient(circle at 85% 0%, rgba(73,144,226,.18), transparent 32%),
+      radial-gradient(circle at 5% 22%, rgba(118,228,184,.12), transparent 28%),
+      var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans JP",sans-serif;line-height:1.75}
+    a{color:var(--cyan)}
+    .wrap{width:min(1120px,calc(100% - 32px));margin:auto}
+    header{padding:74px 0 42px}
+    .eyebrow{display:inline-flex;gap:8px;align-items:center;border:1px solid var(--line);background:rgba(14,27,45,.7);padding:7px 12px;border-radius:999px;color:var(--green);font-weight:700;font-size:.85rem}
+    h1{font-size:clamp(2.2rem,6vw,4.5rem);line-height:1.05;margin:22px 0 20px;letter-spacing:-.04em}
+    .analogy{font-size:clamp(1.15rem,2.5vw,1.5rem);max-width:920px;margin:0 0 12px;color:#f3f8ff;font-weight:700}
+    .lead{font-size:clamp(1rem,2vw,1.22rem);color:var(--muted);max-width:920px;margin:0}
+    .hero-grid{display:grid;grid-template-columns:1.05fr .95fr;gap:24px;margin-top:34px}
+    .card{background:linear-gradient(180deg,rgba(19,35,58,.96),rgba(14,27,45,.96));border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+    .hero-card{padding:28px}
+    .hero-card h2{margin-top:0;font-size:1.25rem}
+    .bigline{font-size:1.08rem;margin:0;color:#dbe8fa}
+    .quick-list{display:grid;gap:10px;margin-top:18px}
+    .quick-item{display:flex;gap:10px;align-items:flex-start;color:var(--muted)}
+    .quick-item b{color:var(--green);min-width:1.4rem}
+    .badges{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+    .badge{padding:8px 12px;border-radius:10px;background:#091525;border:1px solid #27415f;color:#d8e9ff;font-size:.9rem}
+    nav{position:sticky;top:0;z-index:20;background:rgba(7,17,31,.82);backdrop-filter:blur(14px);border-top:1px solid rgba(255,255,255,.04);border-bottom:1px solid var(--line)}
+    nav .wrap{display:flex;gap:20px;overflow:auto;padding:12px 0}
+    nav a{text-decoration:none;color:var(--muted);white-space:nowrap;font-size:.9rem}
+    nav a:hover{color:var(--text)}
+    section{padding:64px 0}
+    .section-head{max-width:820px;margin-bottom:28px}
+    .kicker{color:var(--green);font-weight:800;font-size:.85rem;letter-spacing:.12em;text-transform:uppercase}
+    h2{font-size:clamp(1.7rem,3.2vw,2.5rem);line-height:1.25;margin:.35rem 0 .8rem}
+    h3{line-height:1.4}
+    .muted{color:var(--muted)}
+    .plain{color:#dce8f8}
+    .term{color:#fff;font-weight:700}
+    .term-note{color:var(--muted);font-weight:500;font-size:.92em}
+
+    .diagram{display:grid;grid-template-columns:1fr 88px 1fr 88px 1fr;align-items:stretch;gap:8px}
+    .stage{position:relative;padding:24px;border-radius:18px;border:1px solid var(--line);background:linear-gradient(180deg,rgba(19,35,58,.98),rgba(10,22,38,.98));overflow:hidden;min-height:320px}
+    .stage:after{content:"";position:absolute;right:-50px;bottom:-70px;width:170px;height:170px;border-radius:50%;filter:blur(2px);opacity:.18}
+    .stage.input:after{background:var(--cyan)}
+    .stage.process:after{background:var(--yellow)}
+    .stage.output:after{background:var(--green)}
+    .stage-number{font-size:.75rem;letter-spacing:.12em;font-weight:800;color:var(--muted)}
+    .stage-icon{width:74px;height:74px;margin:16px 0;display:grid;place-items:center;border-radius:20px;background:#091525;border:1px solid #34506f;box-shadow:inset 0 0 30px rgba(108,220,255,.07)}
+    .stage-icon svg{width:46px;height:46px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+    .input .stage-icon{color:var(--cyan)}
+    .process .stage-icon{color:var(--yellow)}
+    .output .stage-icon{color:var(--green)}
+    .stage h3{margin:0 0 8px;font-size:1.28rem}
+    .stage-lead{color:#e2edfa;margin:0 0 14px;font-weight:700}
+    .stage ul{margin:0;padding-left:1.1rem;color:var(--muted)}
+    .stage li{margin:.5rem 0}
+    .connector{display:grid;place-items:center;color:var(--green)}
+    .connector span{display:grid;place-items:center;width:54px;height:54px;border-radius:50%;border:1px solid #34516a;background:#0b1829;font-size:1.65rem;box-shadow:0 0 28px rgba(118,228,184,.12)}
+    .flow-caption{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}
+    .flow-caption div{padding:13px 15px;border-radius:12px;background:rgba(9,21,37,.75);border:1px solid #213a57;color:var(--muted);font-size:.9rem}
+    .flow-caption strong{color:#fff}
+
+    .grid-2,.grid-3{display:grid;gap:18px}
+    .grid-2{grid-template-columns:repeat(2,1fr)}
+    .grid-3{grid-template-columns:repeat(3,1fr)}
+    .info{padding:22px}
+    .num{font-size:.78rem;font-weight:800;color:var(--green);letter-spacing:.1em}
+    .info h3{margin:7px 0 8px;font-size:1.12rem}
+    code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#07111f;border:1px solid #243b59;border-radius:6px;padding:2px 6px;color:#c7ecff;font-size:.88em}
+    .note{border-left:4px solid var(--yellow);background:rgba(255,209,102,.08);padding:18px 20px;border-radius:0 14px 14px 0;color:#f7e8b6}
+    .good{border-left-color:var(--green);background:rgba(118,228,184,.08);color:#d4f8e9}
+    .rviz{display:grid;grid-template-columns:235px 1fr;min-height:520px;overflow:hidden;border:1px solid #3d536d;border-radius:16px;background:#20252d;box-shadow:var(--shadow)}
+    .rviz-side{background:#303640;border-right:1px solid #4e5967;padding:14px;color:#d7dde6;font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace}
+    .rviz-title{background:#242a32;border:1px solid #596575;padding:8px;margin-bottom:9px;font-weight:700}
+    .tree{padding:7px 5px;border-bottom:1px solid #454f5c}
+    .check{display:inline-block;width:12px;height:12px;background:#67d6a3;border:1px solid #b8ffdb;margin-right:8px;vertical-align:-1px}
+    .check.off{background:#252b33}
+    .rviz-main{position:relative;overflow:hidden;background:linear-gradient(150deg,rgba(20,26,34,.05),rgba(0,0,0,.2)),repeating-linear-gradient(0deg,transparent,transparent 34px,rgba(120,160,200,.16) 35px),repeating-linear-gradient(90deg,transparent,transparent 34px,rgba(120,160,200,.16) 35px),#111923}
+    .world{position:absolute;inset:35px;perspective:700px;transform:rotateX(55deg) rotateZ(-25deg);transform-style:preserve-3d}
+    .voxel{position:absolute;width:52px;height:52px;border:1px solid rgba(255,255,255,.35);box-shadow:0 8px 18px rgba(0,0,0,.2)}
+    .v1{left:18%;top:16%;background:#46c8a5;height:155px}.v2{left:32%;top:46%;background:#efb65a;width:100px;height:70px}.v3{left:58%;top:18%;background:#6ca7ff;width:76px;height:130px}.v4{left:71%;top:55%;background:#e56c7b;width:82px;height:82px}.v5{left:48%;top:62%;background:#8ee1c3;width:150px;height:38px}
+    .robot{position:absolute;left:48%;top:49%;width:74px;height:50px;background:#e4edf8;border:5px solid #67778c;border-radius:10px;transform:translate(-50%,-50%);box-shadow:0 8px 18px rgba(0,0,0,.3)}
+    .robot:before,.robot:after{content:"";position:absolute;bottom:-12px;width:20px;height:16px;border-radius:50%;background:#20252c;border:4px solid #68798e}.robot:before{left:4px}.robot:after{right:4px}
+    .path{position:absolute;left:35%;top:58%;width:260px;height:8px;background:linear-gradient(90deg,#6cdcff,#76e4b8);border-radius:999px;transform:rotate(-17deg);box-shadow:0 0 18px rgba(108,220,255,.65)}
+    .rviz-overlay{position:absolute;left:18px;bottom:16px;background:rgba(7,15,24,.76);border:1px solid #3e566f;padding:10px 12px;border-radius:8px;color:#cae1fa;font:12px ui-monospace,monospace}
+    .costmap{display:grid;grid-template-columns:repeat(14,1fr);gap:2px;background:#09111d;padding:12px;border:1px solid var(--line);border-radius:14px;aspect-ratio:14/7}
+    .cell{background:#24425c;border-radius:2px}.c1{background:#76e4b8}.c2{background:#ffd166}.c3{background:#ff9f68}.c4{background:#ff6575}.c0{background:#15263a}
+    .legend{display:flex;gap:15px;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:.86rem}
+    .dot{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
+    .compare{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+    .compare .card{padding:18px;text-align:center}.compare strong{display:block;margin-bottom:5px}
+    .glossary{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+    .glossary article{padding:18px;border-radius:14px;background:rgba(14,27,45,.84);border:1px solid var(--line)}
+    .glossary h3{margin:0 0 5px;font-size:1rem;color:#fff}
+    .glossary p{margin:0;color:var(--muted);font-size:.94rem}
+    .footer{padding:36px 0 55px;border-top:1px solid var(--line);color:var(--muted);font-size:.9rem}
+    .sources li{margin:.55rem 0}
+    @media(max-width:900px){.hero-grid,.grid-3,.grid-2,.glossary{grid-template-columns:1fr}.diagram{grid-template-columns:1fr}.connector{min-height:58px}.connector span{transform:rotate(90deg)}.flow-caption{grid-template-columns:1fr}.rviz{grid-template-columns:165px 1fr}.compare{grid-template-columns:1fr 1fr}.stage{min-height:auto}}
+    @media(max-width:560px){header{padding-top:48px}.wrap{width:min(100% - 22px,1120px)}.rviz{grid-template-columns:1fr;min-height:560px}.rviz-side{display:none}.compare{grid-template-columns:1fr}.hero-card{padding:21px}.stage{padding:20px}.analogy{font-size:1.15rem}}
+  </style>
+</head>
+<body>
+<header class="wrap">
+  <span class="eyebrow">NVIDIA Isaac ROS / Scene Reconstruction</span>
+  <h1>Nvblox<br>入力・出力・GUIを図解</h1>
+  <p class="analogy">お掃除ロボットが部屋の形を立体的に覚え、家具にぶつからず進むための「頭の中の地図づくり」に近い技術です。</p>
+  <p class="lead">Nvbloxは、距離センサーで見た周囲の情報をつなぎ合わせて3D地図を作り、ロボットが安全に通れる場所を判断するための地図へ変換します。</p>
+  <div class="hero-grid">
+    <div class="card hero-card">
+      <h2>3秒で分かるNvblox</h2>
+      <p class="bigline"><strong>「周囲までの距離」＋「ロボットの位置と向き」</strong>を時系列に重ね、障害物の形と安全な経路を考えるための地図を作ります。</p>
+      <div class="quick-list">
+        <div class="quick-item"><b>1</b><span>カメラやLiDARで周囲までの距離を測る</span></div>
+        <div class="quick-item"><b>2</b><span>ロボットが移動しながら見た情報をGPUで重ねる</span></div>
+        <div class="quick-item"><b>3</b><span>3D地図と、通りやすさを表す2D地図を作る</span></div>
+      </div>
+      <div class="badges"><span class="badge">Depth Image</span><span class="badge">3D LiDAR</span><span class="badge">TSDF / ESDF</span><span class="badge">RViz</span><span class="badge">Nav2</span></div>
+    </div>
+    <div class="card hero-card">
+      <h2>Nvbloxが担当しないもの</h2>
+      <p class="muted">Nvblox単体は「自分が今どこにいるか」を推定しません。VSLAM、LiDAR SLAM、車輪オドメトリなどから、各フレームの位置姿勢を受け取ります。</p>
+      <p class="muted">また、専用の独立GUIではなく、通常はROS 2の<strong>RViz（ロボット用の可視化ツール）</strong>やNav2画面で結果を表示します。</p>
+    </div>
+  </div>
+</header>
+<nav><div class="wrap"><a href="#flow">全体像</a><a href="#input">入力</a><a href="#inside">内部処理</a><a href="#output">出力</a><a href="#gui">GUI</a><a href="#glossary">用語集</a><a href="#mower">芝刈り機への適用</a><a href="#sources">出典</a></div></nav>
+
+<main>
+<section id="flow"><div class="wrap">
+  <div class="section-head"><div class="kicker">01 / Overview</div><h2>データの流れ</h2><p class="muted">「何を見て」「中で何をして」「何ができるか」を一枚の図で示します。</p></div>
+  <div class="diagram">
+    <article class="stage input">
+      <div class="stage-number">STEP 1 / INPUT</div>
+      <div class="stage-icon" aria-hidden="true"><svg viewBox="0 0 48 48"><rect x="5" y="11" width="38" height="26" rx="5"/><circle cx="24" cy="24" r="7"/><path d="M13 11l4-5h14l4 5"/><path d="M10 42h28"/></svg></div>
+      <h3>見る情報</h3>
+      <p class="stage-lead">センサーと位置情報を受け取る</p>
+      <ul><li><span class="term">Depth画像</span><span class="term-note">（カメラから各点までの距離データ）</span></li><li><span class="term">3D LiDAR</span><span class="term-note">（レーザーで測った周囲の距離）</span></li><li><span class="term">TF / Pose</span><span class="term-note">（ロボットの位置や向き）</span></li><li>任意：カラー画像・認識マスク</li></ul>
+    </article>
+    <div class="connector" aria-hidden="true"><span>→</span></div>
+    <article class="stage process">
+      <div class="stage-number">STEP 2 / PROCESS</div>
+      <div class="stage-icon" aria-hidden="true"><svg viewBox="0 0 48 48"><rect x="9" y="9" width="30" height="30" rx="5"/><path d="M17 17h14v14H17z"/><path d="M3 17h6M3 24h6M3 31h6M39 17h6M39 24h6M39 31h6M17 3v6M24 3v6M31 3v6M17 39v6M24 39v6M31 39v6"/></svg></div>
+      <h3>中でやっていること</h3>
+      <p class="stage-lead">GPUで時系列データを統合する</p>
+      <ul><li><span class="term">TSDF</span><span class="term-note">（3D形状を滑らかに復元する地図）</span></li><li><span class="term">Occupancy</span><span class="term-note">（物体がある／ないを表す地図）</span></li><li><span class="term">ESDF</span><span class="term-note">（障害物までの距離を持つ地図）</span></li><li>3Dメッシュと2Dスライスを生成</li></ul>
+    </article>
+    <div class="connector" aria-hidden="true"><span>→</span></div>
+    <article class="stage output">
+      <div class="stage-number">STEP 3 / OUTPUT</div>
+      <div class="stage-icon" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M7 36l10-10 8 7 11-15 5 5"/><path d="M6 8h36v32H6z"/><path d="M14 15h7M14 20h11"/></svg></div>
+      <h3>できあがるもの</h3>
+      <p class="stage-lead">表示・経路計画に使える地図</p>
+      <ul><li><span class="term">3Dメッシュ</span><span class="term-note">（周囲の形を立体表示）</span></li><li><span class="term">コストマップ</span><span class="term-note">（危険度・通りやすさの地図）</span></li><li><span class="term">Nav2</span><span class="term-note">（ROS 2の経路計画）</span>へ提供</li><li>PLY・地図ファイルとして保存</li></ul>
+    </article>
+  </div>
+  <div class="flow-caption"><div><strong>入力の意味：</strong>「何が見えたか」と「どこから見たか」の両方が必要です。</div><div><strong>処理の意味：</strong>移動中に見た複数のフレームを1つの3D空間へ重ねます。</div><div><strong>出力の意味：</strong>人が見る3D表示と、ロボットが使う経路計画用地図を作ります。</div></div>
+</div></section>
+
+<section id="input"><div class="wrap">
+  <div class="section-head"><div class="kicker">02 / Input</div><h2>何をインプットするか</h2><p class="muted">Nvbloxに渡す情報を、役割ごとに説明します。</p></div>
+  <div class="grid-2">
+    <article class="card info"><div class="num">REQUIRED</div><h3>Depth画像 <span class="term-note">（距離データ）</span>＋内部パラメータ</h3><p class="muted">典型的なROSトピックは <code>camera_0/depth/image</code> と <code>camera_0/depth/camera_info</code>。浮動小数点のm単位と、OpenNI形式のuint16・mm単位に対応します。</p></article>
+    <article class="card info"><div class="num">REQUIRED</div><h3>位置姿勢 <span class="term-note">（ロボットの位置と向き）</span></h3><p class="muted"><code>TF</code>、<code>PoseStamped</code>、<code>TransformStamped</code>など。VSLAM等が推定した「その深度画像を撮った位置」を地図座標へ結びつけます。</p></article>
+    <article class="card info"><div class="num">ALTERNATIVE</div><h3>3D LiDAR点群 <span class="term-note">（レーザー距離データ）</span></h3><p class="muted"><code>sensor_msgs/PointCloud2</code> を入力できます。LiDARの固有パラメータを設定し、内部では深度表現へ変換して統合します。</p></article>
+    <article class="card info"><div class="num">OPTIONAL</div><h3>カラー画像・セグメンテーション</h3><p class="muted">Color画像はメッシュの着色に使用します。人物・動的物体を分離するモードでは、対応するMask画像も入力します。</p></article>
+  </div>
+  <div class="note" style="margin-top:20px"><strong>重要：</strong>DepthとPoseの時刻ずれ、誤ったCameraInfo、TF切れは、壁の二重化や地図の歪みの主因になります。</div>
+</div></section>
+
+<section id="inside"><div class="wrap">
+  <div class="section-head"><div class="kicker">03 / Processing</div><h2>内部では何を作るか</h2><p class="muted">専門用語は多いですが、「形を作る地図」「距離を調べる地図」「2Dへ切り出す処理」と考えると理解しやすくなります。</p></div>
+  <div class="grid-3">
+    <article class="card info"><div class="num">TSDF</div><h3>表面を復元</h3><p class="muted">各ボクセルに「最寄り表面までの符号付き距離」を保持します。複数フレームを融合し、ノイズを平均化しながら面形状を復元します。</p></article>
+    <article class="card info"><div class="num">ESDF</div><h3>障害物までの距離</h3><p class="muted">ロボットの候補位置から最寄り障害物までの距離を高速に参照でき、衝突判定や経路計画に使えます。</p></article>
+    <article class="card info"><div class="num">SLICE</div><h3>2Dへ切り出し</h3><p class="muted">指定高さ範囲の3D地図を平面へ投影し、Nav2が読めるDistance Map Sliceとして配信します。</p></article>
+  </div>
+</div></section>
+
+<section id="output"><div class="wrap">
+  <div class="section-head"><div class="kicker">04 / Output</div><h2>何を出力できるか</h2></div>
+  <div class="grid-2">
+    <article class="card info"><h3>3Dメッシュ <span class="term-note">（周囲の立体形状）</span></h3><p class="muted"><code>~/mesh</code>。専用の <code>nvblox_rviz_plugin</code> でRVizに表示します。Color入力があれば色付き表示も可能です。</p></article>
+    <article class="card info"><h3>Nav2用マップスライス <span class="term-note">（経路計画用の2D地図）</span></h3><p class="muted"><code>~/static_map_slice</code>、動的モードでは <code>~/dynamic_map_slice</code> や <code>~/combined_map_slice</code>。<code>nvblox_nav2</code> がコストマップレイヤーへ変換します。</p></article>
+    <article class="card info"><h3>点群・デバッグ情報</h3><p class="muted">TSDF、Color、Occupancy、ESDF、逆投影DepthなどをPointCloud2として可視化できます。調整や不具合切り分けに有効です。</p></article>
+    <article class="card info"><h3>保存・読込</h3><p class="muted"><code>save_ply</code> でメッシュをPLYへ保存し、<code>save_map</code> / <code>load_map</code> でTSDF・ESDF等を含む地図を保存・復元できます。</p></article>
+  </div>
+</div></section>
+
+<section id="gui"><div class="wrap">
+  <div class="section-head"><div class="kicker">05 / GUI</div><h2>GUIはRVizで見る</h2><p class="muted">RVizは、ロボットの状態や地図を重ねて表示する可視化ツールです。下図は典型的な表示をHTMLで簡略再現したものです。</p></div>
+  <div class="rviz" role="img" aria-label="RVizでNvbloxメッシュとロボット経路を表示した簡略図">
+    <aside class="rviz-side"><div class="rviz-title">Displays</div><div class="tree"><span class="check"></span>Grid</div><div class="tree"><span class="check"></span>RobotModel</div><div class="tree"><span class="check"></span>NvbloxMesh</div><div class="tree"><span class="check"></span>PointCloud2</div><div class="tree"><span class="check"></span>Path</div><div class="tree"><span class="check"></span>Map / Costmap</div><div class="tree"><span class="check off"></span>TF</div><div class="rviz-title" style="margin-top:14px">Global Options</div><div class="tree">Fixed Frame: map</div></aside>
+    <div class="rviz-main"><div class="world"><span class="voxel v1"></span><span class="voxel v2"></span><span class="voxel v3"></span><span class="voxel v4"></span><span class="voxel v5"></span><span class="path"></span><span class="robot"></span></div><div class="rviz-overlay">NvbloxMesh: OK<br>Fixed Frame: map<br>Update: realtime</div></div>
+  </div>
+
+  <div class="section-head" style="margin-top:44px"><h2 style="font-size:1.65rem">2Dコストマップの見え方</h2><p class="muted">コストマップは、ロボットから見た「通りやすさ・危険度」をマス目で表す地図です。障害物に近いほど高コストになります。</p></div>
+  <div class="costmap" id="costmap" aria-label="2Dコストマップの概念図"></div>
+  <div class="legend"><span><i class="dot" style="background:#15263a"></i>自由空間</span><span><i class="dot" style="background:#76e4b8"></i>低コスト</span><span><i class="dot" style="background:#ffd166"></i>注意</span><span><i class="dot" style="background:#ff6575"></i>障害物</span></div>
+</div></section>
+
+<section id="glossary"><div class="wrap">
+  <div class="section-head"><div class="kicker">Mini Glossary</div><h2>初心者向けミニ用語集</h2><p class="muted">このページで何度も登場する言葉を、短く言い換えています。</p></div>
+  <div class="glossary">
+    <article><h3>Depth画像</h3><p>画像の各ピクセルに「カメラからそこまでの距離」が入ったデータ。</p></article>
+    <article><h3>TF / Pose</h3><p>ロボットやカメラが、どこにいてどちらを向いているかを表す情報。</p></article>
+    <article><h3>3Dメッシュ</h3><p>周囲の形を三角形などの面で表した、見やすい3Dモデル。</p></article>
+    <article><h3>コストマップ</h3><p>通りやすい場所と危険な場所を数値で表す、経路計画用の地図。</p></article>
+    <article><h3>RViz</h3><p>ロボット、地図、センサー値、経路などを重ねて見るROSの可視化ツール。</p></article>
+    <article><h3>Nav2</h3><p>ROS 2で自己位置、経路計画、障害物回避などを組み合わせるナビゲーション機能群。</p></article>
+    <article><h3>TSDF</h3><p>複数の距離画像を融合し、周囲の表面形状を滑らかに復元するための3D地図。</p></article>
+    <article><h3>ESDF</h3><p>各位置から最寄り障害物までの距離をすぐ調べられる3D距離地図。</p></article>
+  </div>
+</div></section>
+
+<section id="mower"><div class="wrap">
+  <div class="section-head"><div class="kicker">06 / Lawn mower</div><h2>三次元カメラ付き芝刈り機への適用</h2></div>
+  <div class="compare">
+    <div class="card"><strong>VSLAM</strong><span class="muted">自分の位置・姿勢を推定</span></div>
+    <div class="card"><strong>Nvblox</strong><span class="muted">3D地図と距離場を生成</span></div>
+    <div class="card"><strong>Nav2</strong><span class="muted">経路計画と障害物回避</span></div>
+    <div class="card"><strong>独自ノード</strong><span class="muted">段差検知・刈り範囲管理</span></div>
+  </div>
+  <div class="note good" style="margin-top:24px"><strong>推奨構成：</strong>ステレオ＋IMUでVSLAM、Depth/ToFで地面・段差・障害物をNvbloxへ統合し、車輪オドメトリも併用します。芝面は特徴が少ないため、VSLAM単独に依存しない構成が適しています。</div>
+  <div class="note" style="margin-top:14px"><strong>Jetson AGX Orin / JetPack 6.2：</strong>この資料はNvbloxの概念を説明しています。手元の環境では、ROS 2 HumbleとIsaac ROS release-3.2系に固定して構築する前提で、最新ドキュメントのコマンドをそのまま混在させないでください。</div>
+</div></section>
+
+<section id="sources"><div class="wrap">
+  <div class="section-head"><div class="kicker">Sources</div><h2>公式資料</h2><p class="muted">技術的な説明はNVIDIA公式ドキュメントを基にしています。</p></div>
+  <ol class="sources">
+    <li><a href="https://nvidia-isaac-ros.github.io/concepts/scene_reconstruction/nvblox/index.html" target="_blank" rel="noopener">NVIDIA Isaac ROS — Nvblox concept</a></li>
+    <li><a href="https://nvidia-isaac-ros.github.io/repositories_and_packages/isaac_ros_nvblox/index.html" target="_blank" rel="noopener">NVIDIA Isaac ROS Nvblox — Overview</a></li>
+    <li><a href="https://nvidia-isaac-ros.github.io/repositories_and_packages/isaac_ros_nvblox/isaac_ros_nvblox/api/topics_and_services.html" target="_blank" rel="noopener">ROS Topics and Services</a></li>
+    <li><a href="https://nvidia-isaac-ros.github.io/repositories_and_packages/isaac_ros_nvblox/nvblox_rviz_plugin/index.html" target="_blank" rel="noopener">nvblox_rviz_plugin</a></li>
+  </ol>
+</div></section>
+</main>
+<footer class="footer"><div class="wrap">Nvblox Input / Output / GUI Guide — Static HTML for GitHub Pages</div></footer>
+<script>
+  const map=document.getElementById('costmap');
+  const obstacles=[[2,3],[2,4],[3,3],[3,4],[8,8],[8,9],[9,8],[9,9],[4,11],[5,11]];
+  for(let r=0;r<7;r++)for(let c=0;c<14;c++){
+    const d=Math.min(...obstacles.map(([rr,cc])=>Math.hypot(r-rr,c-cc)));
+    const el=document.createElement('span');
+    el.className='cell '+(d<.8?'c4':d<1.5?'c3':d<2.4?'c2':d<3.4?'c1':'c0');
+    map.appendChild(el);
+  }
+</script>
+</body>
+</html>
